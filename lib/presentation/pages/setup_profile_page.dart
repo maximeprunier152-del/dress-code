@@ -17,120 +17,25 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
   final _formKey = GlobalKey<FormState>();
   final _pseudoController = TextEditingController();
   
-  // Controllers pour les règles horizontales
-  late ScrollController _heightScrollController;
-  late ScrollController _weightScrollController;
-  
   // Valeurs sélectionnées (initialisées avec des valeurs par défaut)
-  int _selectedHeight = 175; // Valeur par défaut : 175 cm
-  int _selectedWeight = 70; // Valeur par défaut : 70 kg
+  double _selectedHeight = 175.0; // Valeur par défaut : 175 cm
+  double _selectedWeight = 70.0; // Valeur par défaut : 70 kg
   
-  // Listes de valeurs pour les roulettes
-  static const int _minHeight = 100;
-  static const int _maxHeight = 220;
-  static const int _minWeight = 35;
-  static const int _maxWeight = 180;
+  // Plages de valeurs
+  static const double _minHeight = 100.0;
+  static const double _maxHeight = 220.0;
+  static const double _minWeight = 35.0;
+  static const double _maxWeight = 180.0;
 
   bool _isMale = true;
   bool _isLoading = false;
   bool _isCheckingPseudo = false;
   String? _pseudoError;
 
-  static const double _itemWidth = 40.0; // Largeur de chaque graduation
-
-  @override
-  void initState() {
-    super.initState();
-    // Initialiser les controllers avec les valeurs par défaut
-    // Pour les règles horizontales, on calcule la position initiale
-    _heightScrollController = ScrollController(
-      initialScrollOffset: (_selectedHeight - _minHeight) * _itemWidth,
-    );
-    _weightScrollController = ScrollController(
-      initialScrollOffset: (_selectedWeight - _minWeight) * _itemWidth,
-    );
-    
-    // Attendre que les widgets soient construits avant de scroller
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _scrollToValue(_heightScrollController, _selectedHeight, _minHeight);
-      _scrollToValue(_weightScrollController, _selectedWeight, _minWeight);
-    });
-    
-    // Écouter les changements de scroll pour mettre à jour les valeurs
-    _heightScrollController.addListener(_onHeightScrollChanged);
-    _weightScrollController.addListener(_onWeightScrollChanged);
-  }
-  
-  void _scrollToValue(ScrollController controller, int value, int minValue) {
-    if (controller.hasClients) {
-      final targetOffset = (value - minValue) * _itemWidth;
-      controller.animateTo(
-        targetOffset,
-        duration: const Duration(milliseconds: 100),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
   @override
   void dispose() {
     _pseudoController.dispose();
-    _heightScrollController.removeListener(_onHeightScrollChanged);
-    _heightScrollController.dispose();
-    _weightScrollController.removeListener(_onWeightScrollChanged);
-    _weightScrollController.dispose();
     super.dispose();
-  }
-  
-  void _onHeightScrollChanged() {
-    if (!_heightScrollController.hasClients) return;
-    final offset = _heightScrollController.offset;
-    final index = (offset / _itemWidth).round();
-    final newHeight = _minHeight + index.clamp(0, _maxHeight - _minHeight);
-    if (newHeight != _selectedHeight) {
-      setState(() {
-        _selectedHeight = newHeight;
-      });
-      // Retour haptique léger
-      HapticFeedback.selectionClick();
-      // Snap automatique vers la valeur la plus proche
-      _snapToNearest(_heightScrollController, newHeight, _minHeight);
-    }
-  }
-  
-  void _onWeightScrollChanged() {
-    if (!_weightScrollController.hasClients) return;
-    final offset = _weightScrollController.offset;
-    final index = (offset / _itemWidth).round();
-    final newWeight = _minWeight + index.clamp(0, _maxWeight - _minWeight);
-    if (newWeight != _selectedWeight) {
-      setState(() {
-        _selectedWeight = newWeight;
-      });
-      // Retour haptique léger
-      HapticFeedback.selectionClick();
-      // Snap automatique vers la valeur la plus proche
-      _snapToNearest(_weightScrollController, newWeight, _minWeight);
-    }
-  }
-  
-  void _snapToNearest(ScrollController controller, int value, int minValue) {
-    if (!controller.hasClients) return;
-    // Attendre que le scroll soit terminé avant de snapper
-    Future.delayed(const Duration(milliseconds: 200), () {
-      if (controller.hasClients) {
-        final targetOffset = (value - minValue) * _itemWidth;
-        final currentOffset = controller.offset;
-        // Snapper seulement si on n'est pas déjà à la bonne position
-        if ((currentOffset - targetOffset).abs() > 1) {
-          controller.animateTo(
-            targetOffset,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOut,
-          );
-        }
-      }
-    });
   }
 
   Future<void> _checkPseudoAvailability() async {
@@ -170,8 +75,8 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
       }
 
       final pseudo = _pseudoController.text.trim();
-      final height = _selectedHeight.toDouble();
-      final weight = _selectedWeight.toDouble();
+      final height = _selectedHeight;
+      final weight = _selectedWeight;
 
       // Vérifier une dernière fois que le pseudo est disponible
       final isAvailable = await UserService.isPseudoAvailable(pseudo);
@@ -347,17 +252,22 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _buildHorizontalRulePicker(
+                _buildModernSlider(
                   label: 'Taille',
                   unit: 'cm',
                   minValue: _minHeight,
                   maxValue: _maxHeight,
-                  selectedValue: _selectedHeight,
-                  controller: _heightScrollController,
+                  value: _selectedHeight,
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedHeight = value;
+                    });
+                    HapticFeedback.selectionClick();
+                  },
                   icon: Icons.height,
                 ),
                 const SizedBox(height: 24),
-                // Poids - Règle horizontale
+                // Poids - Slider moderne
                 Text(
                   'Poids *',
                   style: GoogleFonts.poppins(
@@ -367,13 +277,18 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _buildHorizontalRulePicker(
+                _buildModernSlider(
                   label: 'Poids',
                   unit: 'kg',
                   minValue: _minWeight,
                   maxValue: _maxWeight,
-                  selectedValue: _selectedWeight,
-                  controller: _weightScrollController,
+                  value: _selectedWeight,
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedWeight = value;
+                    });
+                    HapticFeedback.selectionClick();
+                  },
                   icon: Icons.monitor_weight,
                 ),
                 const SizedBox(height: 40),
@@ -461,21 +376,20 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
     );
   }
 
-  Widget _buildHorizontalRulePicker({
+  Widget _buildModernSlider({
     required String label,
     required String unit,
-    required int minValue,
-    required int maxValue,
-    required int selectedValue,
-    required ScrollController controller,
+    required double minValue,
+    required double maxValue,
+    required double value,
+    required ValueChanged<double> onChanged,
     required IconData icon,
   }) {
-    final itemCount = maxValue - minValue + 1;
-    final screenWidth = MediaQuery.of(context).size.width;
-    final centerOffset = screenWidth / 2 - _itemWidth / 2;
-
+    // Calculer le pourcentage de remplissage (0.0 à 1.0)
+    final fillPercentage = (value - minValue) / (maxValue - minValue);
+    
     return Container(
-      height: 120,
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
@@ -485,122 +399,134 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Règle avec graduations
-          ListView.builder(
-            controller: controller,
-            scrollDirection: Axis.horizontal,
-            physics: const ClampingScrollPhysics(), // Snap fluide sans animations lourdes
-            padding: EdgeInsets.symmetric(horizontal: centerOffset),
-            itemCount: itemCount,
-            itemBuilder: (context, index) {
-              final value = minValue + index;
-              final isMajorTick = (value % 10 == 0);
-              final isMediumTick = (value % 5 == 0 && value % 10 != 0);
-              final isSelected = value == selectedValue;
-
-              return Container(
-                width: _itemWidth,
-                alignment: Alignment.bottomCenter,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Trait de graduation
-                    Container(
-                      width: isMajorTick ? 3 : (isMediumTick ? 2 : 1.5),
-                      height: isMajorTick ? 50 : (isMediumTick ? 35 : 25),
-                      color: isSelected
-                          ? const Color(0xFF6C63FF)
-                          : Colors.grey[300]!,
-                    ),
-                    const SizedBox(height: 4),
-                    // Label pour les grandes graduations (tous les 10)
-                    if (isMajorTick)
-                      Text(
-                        value.toString(),
-                        style: GoogleFonts.poppins(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                          color: isSelected
-                              ? const Color(0xFF6C63FF)
-                              : Colors.grey[600]!,
-                        ),
-                      ),
-                  ],
+          // Icône et label
+          Row(
+            children: [
+              Icon(
+                icon,
+                color: const Color(0xFF6C63FF).withValues(alpha: 0.7),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: GoogleFonts.poppins(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFF1F2937),
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          // Slider avec remplissage et bulle qui suit le curseur
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final sliderWidth = constraints.maxWidth;
+              // Position de la bulle : centrée sur le curseur
+              final thumbPosition = fillPercentage * sliderWidth;
+              final bubbleOffset = thumbPosition - 40; // 40 = largeur approximative de la bulle / 2
+              
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // Fond gris clair
+                  Container(
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[200],
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  // Remplissage violet
+                  FractionallySizedBox(
+                    widthFactor: fillPercentage,
+                    child: Container(
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF6C63FF),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  // Bulle avec valeur au-dessus du curseur
+                  Positioned(
+                    left: bubbleOffset.clamp(0.0, sliderWidth - 80),
+                    top: -50,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF6C63FF),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF6C63FF).withValues(alpha: 0.3),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            value.round().toString(),
+                            style: GoogleFonts.poppins(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                              height: 1.0,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            unit,
+                            style: GoogleFonts.poppins(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white.withValues(alpha: 0.9),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Slider personnalisé
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 8,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 12,
+                      ),
+                      thumbColor: Colors.white,
+                      activeTrackColor: Colors.transparent,
+                      inactiveTrackColor: Colors.transparent,
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 20,
+                      ),
+                      overlayColor: const Color(0xFF6C63FF).withValues(alpha: 0.1),
+                    ),
+                    child: Slider(
+                      value: value,
+                      min: minValue,
+                      max: maxValue,
+                      onChanged: onChanged,
+                    ),
+                  ),
+                ],
               );
             },
-          ),
-          // Curseur fixe au centre (ligne violette)
-          Positioned(
-            left: centerOffset,
-            top: 0,
-            bottom: 0,
-            child: Container(
-              width: 2,
-              color: const Color(0xFF6C63FF),
-            ),
-          ),
-          // Affichage de la valeur sélectionnée au-dessus du curseur
-          Positioned(
-            left: centerOffset - 30,
-            top: 8,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6C63FF),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF6C63FF).withValues(alpha: 0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    selectedValue.toString(),
-                    style: GoogleFonts.poppins(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                      height: 1.0,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    unit,
-                    style: GoogleFonts.poppins(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white.withValues(alpha: 0.9),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          // Icône en haut à gauche
-          Positioned(
-            top: 12,
-            left: 16,
-            child: Icon(
-              icon,
-              color: const Color(0xFF6C63FF).withValues(alpha: 0.6),
-              size: 18,
-            ),
           ),
         ],
       ),
