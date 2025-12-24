@@ -1820,23 +1820,25 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                           // Zone image
                           GestureDetector(
                             onTap: () async {
+                              if (!mounted) return;
+                              final scaffoldMessenger = ScaffoldMessenger.of(context);
                               try {
                                 final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
+                                if (!mounted) return;
                                 if (picked != null) {
                                   setModalState(() {
                                     selectedImage = picked;
                                   });
                                 }
                               } catch (e) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('Erreur lors de la sélection de l\'image: ${e.toString()}'),
-                                      backgroundColor: Colors.red,
-                                      duration: const Duration(seconds: 4),
-                                    ),
-                                  );
-                                }
+                                if (!mounted) return;
+                                scaffoldMessenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text('Erreur lors de la sélection de l\'image: ${e.toString()}'),
+                                    backgroundColor: Colors.red,
+                                    duration: const Duration(seconds: 4),
+                                  ),
+                                );
                                 debugPrint('❌ ERREUR ImagePicker: $e');
                               }
                             },
