@@ -31,7 +31,7 @@ class WeatherData {
 
   String get displayText {
     final coldWarning = temperature < 10 ? ' • Froid!' : '';
-    return '$location • ${temperature}°C $condition$coldWarning';
+    return '$location • $temperature°C $condition$coldWarning';
   }
 }
 
