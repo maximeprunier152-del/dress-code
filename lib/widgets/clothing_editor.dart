@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import '../domain/clothing_item.dart';
+import '../services/laundry_service.dart';
 
 class ClothingEditorSheet extends StatefulWidget {
   final ClothingItem initialItem;
   final Function(ClothingItem) onUpdate;
+  final Function(ClothingItem)? onWash; // Callback pour le lavage
 
   const ClothingEditorSheet({
     super.key,
     required this.initialItem,
     required this.onUpdate,
+    this.onWash,
   });
 
   @override
@@ -163,6 +166,25 @@ class _ClothingEditorSheetState extends State<ClothingEditorSheet> {
                   formatValue: (value) => value.toStringAsFixed(2),
                 ),
                 const SizedBox(height: 24),
+                // Bouton Wash (si disponible)
+                if (widget.onWash != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showWashDialog(context),
+                      icon: const Icon(Icons.local_laundry_service),
+                      label: Text(widget.initialItem.isDirty ? 'En lavage' : 'Laver'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        side: BorderSide(
+                          color: widget.initialItem.isDirty 
+                              ? Colors.orange 
+                              : const Color(0xFF6C63FF),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                  ),
                 // Boutons
                 Row(
                   children: [
@@ -236,6 +258,91 @@ class _ClothingEditorSheetState extends State<ClothingEditorSheet> {
           activeColor: Colors.deepPurple,
         ),
       ],
+    );
+  }
+
+  void _showWashDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Laver le vêtement'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.initialItem.isDirty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Text(
+                  'Ce vêtement est actuellement en lavage.\nDisponible dans: ${LaundryService.formatTimeRemaining(LaundryService.getTimeUntilAvailable(widget.initialItem))}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.orange),
+                ),
+              ),
+            ListTile(
+              leading: const Icon(Icons.flash_on, color: Colors.orange),
+              title: const Text('Rapide (2h)'),
+              onTap: () {
+                Navigator.pop(context);
+                if (widget.onWash != null) {
+                  final dirtyItem = LaundryService.markAsDirty(
+                    widget.initialItem,
+                    LaundryService.quickWash,
+                  );
+                  widget.onWash!(dirtyItem);
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.wash, color: Colors.blue),
+              title: const Text('Standard (24h)'),
+              onTap: () {
+                Navigator.pop(context);
+                if (widget.onWash != null) {
+                  final dirtyItem = LaundryService.markAsDirty(
+                    widget.initialItem,
+                    LaundryService.standardWash,
+                  );
+                  widget.onWash!(dirtyItem);
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.cleaning_services, color: Colors.purple),
+              title: const Text('Profond (48h)'),
+              onTap: () {
+                Navigator.pop(context);
+                if (widget.onWash != null) {
+                  final dirtyItem = LaundryService.markAsDirty(
+                    widget.initialItem,
+                    LaundryService.deepWash,
+                  );
+                  widget.onWash!(dirtyItem);
+                }
+              },
+            ),
+            if (widget.initialItem.isDirty)
+              const Divider(),
+            if (widget.initialItem.isDirty)
+              ListTile(
+                leading: const Icon(Icons.check_circle, color: Colors.green),
+                title: const Text('Lavage terminé maintenant'),
+                onTap: () {
+                  Navigator.pop(context);
+                  if (widget.onWash != null) {
+                    final cleanItem = LaundryService.markAsClean(widget.initialItem);
+                    widget.onWash!(cleanItem);
+                  }
+                },
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Annuler'),
+          ),
+        ],
+      ),
     );
   }
 }

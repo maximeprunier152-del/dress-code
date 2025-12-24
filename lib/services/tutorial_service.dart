@@ -7,7 +7,7 @@ class TutorialService {
   static const String _keyIsPaused = 'tutorial_is_paused';
 
   /// Nombre total d'étapes du tutoriel
-  static const int totalSteps = 6;
+  static const int totalSteps = 7; // Ajout de l'étape Magic Dress
 
   /// Récupère l'étape actuelle du tutoriel (0 = non commencé, 1-6 = étapes)
   static Future<int> getCurrentStep() async {

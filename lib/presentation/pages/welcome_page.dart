@@ -207,15 +207,18 @@ class _WelcomePageState extends State<WelcomePage> {
                     return;
                   }
                   
-                  // Sauvegarder les données utilisateur
-                  await UserPreferences.setPseudo(_pseudoController.text.trim());
-                  await UserPreferences.setHeight(_height);
-                  await UserPreferences.setWeight(_weight);
-                  await UserPreferences.setGender(_isMale);
-                  await UserPreferences.setRegistered(true);
+                  // Sauvegarder toutes les données utilisateur en parallèle (optimisé)
+                  await UserPreferences.saveAllPreferences(
+                    pseudo: _pseudoController.text.trim(),
+                    height: _height,
+                    weight: _weight,
+                    isMale: _isMale,
+                    registered: true,
+                  );
                   
                   if (!context.mounted) return;
                   
+                  // Navigation immédiate
                   Navigator.of(context).pushReplacement(
                     MaterialPageRoute(
                       builder: (context) => HomePage(

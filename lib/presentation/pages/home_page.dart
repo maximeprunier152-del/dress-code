@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,12 +11,17 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../domain/clothing_item.dart';
 import '../../domain/outfit_post.dart';
 import '../../domain/saved_outfit.dart';
+import '../../core/layout_config.dart';
 import '../../services/remove_bg_service.dart';
 import '../../services/user_preferences.dart';
 import '../../services/outfit_service.dart';
 import '../../services/wardrobe_service.dart';
 import '../../services/tutorial_service.dart';
+import '../../services/laundry_service.dart';
+import '../../services/weather_service.dart';
+import '../../services/fashion_critic_service.dart';
 import '../../widgets/clothing_editor.dart';
+import '../../widgets/tutorial_overlay.dart';
 import 'login_page.dart';
 import 'profile_page.dart';
 import 'hub_page.dart';
@@ -41,6 +47,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   final ImagePicker _picker = ImagePicker();
   bool? _isMale; // Nullable pour gérer le temps de chargement
   final GlobalKey _outfitConfiguratorKey = GlobalKey(); // Pour capturer la tenue
+  final GlobalKey _floatingActionButtonKey = GlobalKey(); // Pour le tutoriel Magic Dress
 
   // Animations pour le tutoriel étape 4 (swipe horizontal)
   late AnimationController _shakeController;
@@ -58,6 +65,17 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    // Vérifier et mettre à jour automatiquement les vêtements dont le lavage est terminé
+    LaundryService.checkAndUpdateAvailableItems();
+    // Vérifier périodiquement (toutes les minutes)
+    Timer.periodic(const Duration(minutes: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      LaundryService.checkAndUpdateAvailableItems();
+      setState(() {}); // Rafraîchir l'UI si des vêtements sont maintenant disponibles
+    });
     // Initialiser avec les paramètres du widget si disponibles
     if (widget.height != null) userHeight = widget.height!;
     if (widget.weight != null) userWeight = widget.weight!;
@@ -70,6 +88,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     );
     _pulseController = AnimationController(
       duration: const Duration(milliseconds: 1000),
+      vsync: this,
+    );
+    _magicDressController = AnimationController(
+      duration: const Duration(milliseconds: 800),
       vsync: this,
     );
     // Ne pas démarrer les animations immédiatement - attendre la fin du chargement
@@ -97,40 +119,30 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   String? userPseudo;
   
   Future<void> _loadUserData() async {
-    // Si les paramètres du widget ne sont pas fournis, charger depuis UserPreferences
-    if (widget.pseudo == null) {
-      final savedPseudo = await UserPreferences.getPseudo();
-      if (savedPseudo != null) {
-        setState(() {
-          userPseudo = savedPseudo;
-        });
-      }
-    }
+    // Charger toutes les préférences en parallèle pour optimiser le temps de chargement
+    final results = await Future.wait([
+      if (widget.pseudo == null) UserPreferences.getPseudo() else Future.value(null),
+      if (widget.height == null) UserPreferences.getHeight() else Future.value(null),
+      if (widget.weight == null) UserPreferences.getWeight() else Future.value(null),
+      UserPreferences.getGender(),
+    ]);
     
-    if (widget.height == null) {
-      final savedHeight = await UserPreferences.getHeight();
-      if (savedHeight != null) {
-        setState(() {
-          userHeight = savedHeight;
-        });
-      }
+    // Mettre à jour l'état une seule fois après toutes les lectures
+    if (mounted) {
+      setState(() {
+        if (widget.pseudo == null && results[0] != null) {
+          userPseudo = results[0] as String?;
+        }
+        if (widget.height == null && results[1] != null) {
+          userHeight = results[1] as double;
+        }
+        if (widget.weight == null && results[2] != null) {
+          userWeight = results[2] as double;
+        }
+        _isMale = results[3] as bool?;
+        _isInitialLoad = false; // Chargement terminé, activer les animations si nécessaire
+      });
     }
-    
-    if (widget.weight == null) {
-      final savedWeight = await UserPreferences.getWeight();
-      if (savedWeight != null) {
-        setState(() {
-          userWeight = savedWeight;
-        });
-      }
-    }
-    
-    // Charger le genre depuis les préférences
-    final savedGender = await UserPreferences.getGender();
-    setState(() {
-      _isMale = savedGender;
-      _isInitialLoad = false; // Chargement terminé, activer les animations si nécessaire
-    });
   }
 
   // Utiliser WardrobeService pour accéder aux listes
@@ -150,6 +162,9 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   final PageController _bottomPageController = PageController(initialPage: 0);
   final PageController _shoePageController = PageController(initialPage: 0);
 
+  // Animation controller pour Magic Dress
+  late AnimationController _magicDressController;
+
   @override
   void dispose() {
     _hatPageController.dispose();
@@ -158,6 +173,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     _shoePageController.dispose();
     _shakeController.dispose();
     _pulseController.dispose();
+    _magicDressController.dispose();
     super.dispose();
   }
 
@@ -217,6 +233,23 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             _updateItemInCategory(updatedItem);
           });
         },
+        onWash: (washedItem) {
+          setState(() {
+            _updateItemInCategory(washedItem);
+          });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  washedItem.isDirty
+                      ? 'Vêtement mis en lavage. Disponible dans: ${LaundryService.formatTimeRemaining(LaundryService.getTimeUntilAvailable(washedItem))}'
+                      : 'Vêtement propre !',
+                ),
+                backgroundColor: washedItem.isDirty ? Colors.orange : Colors.green,
+              ),
+            );
+          }
+        },
       ),
     );
   }
@@ -248,10 +281,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Future<void> _saveOutfit() async {
     // Récupérer les vêtements actuellement sélectionnés
-    final hat = _getSelectedItem(hatItems, selectedHatIndex);
-    final top = _getSelectedItem(topItems, selectedTopIndex);
-    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex);
-    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex);
+    final hat = _getSelectedItem(hatItems, selectedHatIndex, category: 'hat');
+    final top = _getSelectedItem(topItems, selectedTopIndex, category: 'top');
+    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex, category: 'bottom');
+    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex, category: 'shoe');
 
     // Créer la liste des vêtements (uniquement ceux qui sont sélectionnés)
     final List<ClothingItem> outfitItems = [];
@@ -403,10 +436,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Future<void> _shareOutfit() async {
     // Récupérer les vêtements actuellement sélectionnés
-    final hat = _getSelectedItem(hatItems, selectedHatIndex);
-    final top = _getSelectedItem(topItems, selectedTopIndex);
-    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex);
-    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex);
+    final hat = _getSelectedItem(hatItems, selectedHatIndex, category: 'hat');
+    final top = _getSelectedItem(topItems, selectedTopIndex, category: 'top');
+    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex, category: 'bottom');
+    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex, category: 'shoe');
 
     // Créer la liste des vêtements (uniquement ceux qui sont sélectionnés)
     final List<ClothingItem> outfitItems = [];
@@ -519,6 +552,34 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Column(
                 children: [
+                  // Bouton Magic Dress
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        _magicDress();
+                      },
+                      icon: const Icon(Icons.auto_awesome, color: Colors.white),
+                      label: Text(
+                        '✨ Magic Dress',
+                        style: GoogleFonts.poppins(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF6C63FF),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        elevation: 0,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton.icon(
@@ -571,6 +632,29 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showFashionCritic(context),
+                      icon: const Icon(Icons.star, color: Color(0xFF6C63FF)),
+                      label: Text(
+                        '🎯 Juger mon Style',
+                        style: GoogleFonts.poppins(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF6C63FF),
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFF6C63FF), width: 2),
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 20),
                 ],
               ),
@@ -582,10 +666,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   }
 
   Widget _buildMannequinPreview() {
-    final hat = _getSelectedItem(hatItems, selectedHatIndex);
-    final top = _getSelectedItem(topItems, selectedTopIndex);
-    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex);
-    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex);
+    final hat = _getSelectedItem(hatItems, selectedHatIndex, category: 'hat');
+    final top = _getSelectedItem(topItems, selectedTopIndex, category: 'top');
+    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex, category: 'bottom');
+    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex, category: 'shoe');
 
     // Dimensions pour la prévisualisation (plus petites)
     const previewWidth = 300.0;
@@ -619,8 +703,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             // Chapeau
             if (hat != null)
               Positioned(
-                top: previewHeight * 0.07,
-                left: previewWidth * 0.5 - (70 * scaleFactor),
+                top: previewHeight * LayoutConfig.hatTopPadding,
+                left: previewWidth * 0.5 - (LayoutConfig.hatLeftOffset * scaleFactor),
                 child: _overlayImage(
                   hat,
                   width: 140 * scaleFactor,
@@ -630,16 +714,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             // Haut
             if (top != null)
               Positioned(
-                top: previewHeight * 0.18,
-                left: previewWidth * 0.5 - (previewWidth * 0.30 * scaleFactor),
-                width: previewWidth * 0.60 * scaleFactor,
-                height: previewHeight * 0.30 * scaleFactor,
+                top: previewHeight * LayoutConfig.torsoTopPadding,
+                left: previewWidth * 0.5 - (previewWidth * LayoutConfig.torsoLeftOffset * scaleFactor),
+                width: previewWidth * LayoutConfig.torsoWidthFactor * scaleFactor,
+                height: previewHeight * LayoutConfig.torsoHeightFactor * scaleFactor,
                 child: Align(
                   alignment: Alignment.center,
                   child: _overlayImage(
                     top,
-                    width: previewWidth * 0.60 * scaleFactor,
-                    height: previewHeight * 0.30 * scaleFactor,
+                    width: previewWidth * LayoutConfig.torsoWidthFactor * scaleFactor,
+                    height: previewHeight * LayoutConfig.torsoHeightFactor * scaleFactor,
                     fit: BoxFit.fill,
                   ),
                 ),
@@ -647,16 +731,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             // Bas
             if (bottom != null)
               Positioned(
-                top: previewHeight * 0.48,
-                left: previewWidth * 0.5 - (previewWidth * 0.225 * scaleFactor),
-                width: previewWidth * 0.45 * scaleFactor,
-                height: previewHeight * 0.42 * scaleFactor,
+                top: previewHeight * LayoutConfig.legsTopPadding,
+                left: previewWidth * 0.5 - (previewWidth * LayoutConfig.legsLeftOffset * scaleFactor),
+                width: previewWidth * LayoutConfig.legsWidthFactor * scaleFactor,
+                height: previewHeight * LayoutConfig.legsHeightFactor * scaleFactor,
                 child: Align(
                   alignment: Alignment.center,
                   child: _overlayImage(
                     bottom,
-                    width: previewWidth * 0.45 * scaleFactor,
-                    height: previewHeight * 0.42 * scaleFactor,
+                    width: previewWidth * LayoutConfig.legsWidthFactor * scaleFactor,
+                    height: previewHeight * LayoutConfig.legsHeightFactor * scaleFactor,
                     fit: BoxFit.fitWidth,
                   ),
                 ),
@@ -664,16 +748,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             // Chaussures
             if (shoe != null)
               Positioned(
-                bottom: previewHeight * 0.02,
-                left: previewWidth * 0.5 - (previewWidth * 0.20 * scaleFactor),
-                width: previewWidth * 0.40 * scaleFactor,
-                height: previewHeight * 0.10 * scaleFactor,
+                bottom: previewHeight * LayoutConfig.shoesBottomPadding,
+                left: previewWidth * 0.5 - (previewWidth * LayoutConfig.shoesLeftOffset * scaleFactor),
+                width: previewWidth * LayoutConfig.shoesWidthFactor * scaleFactor,
+                height: previewHeight * LayoutConfig.shoesHeightFactor * scaleFactor,
                 child: Align(
                   alignment: Alignment.center,
                   child: _overlayImage(
                     shoe,
-                    width: previewWidth * 0.40 * scaleFactor,
-                    height: previewHeight * 0.10 * scaleFactor,
+                    width: previewWidth * LayoutConfig.shoesWidthFactor * scaleFactor,
+                    height: previewHeight * LayoutConfig.shoesHeightFactor * scaleFactor,
                     fit: BoxFit.contain,
                   ),
                 ),
@@ -705,16 +789,47 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       ),
       body: _buildCurrentPage(),
       floatingActionButton: _selectedIndex == 1
-          ? FloatingActionButton.extended(
-              onPressed: () => _showOutfitSummaryModal(context),
-              backgroundColor: const Color(0xFF6C63FF),
-              icon: const Icon(Icons.checkroom, color: Colors.white),
-              label: Text(
-                'Ma Tenue',
-                style: GoogleFonts.poppins(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
+          ? TutorialOverlay(
+              targetKey: _tutorialStep == 5 ? _floatingActionButtonKey : null,
+              title: _tutorialStep == 5 ? 'Magic Dress' : '',
+              description: _tutorialStep == 5
+                  ? 'Cliquez sur "Ma Tenue" puis utilisez "Magic Dress" pour créer une tenue aléatoire si vous manquez d\'inspiration !'
+                  : '',
+              onNext: _tutorialStep == 5
+                  ? () {
+                      TutorialService.nextStep();
+                      _loadTutorialState();
+                    }
+                  : null,
+              onSkip: _tutorialStep == 5
+                  ? () {
+                      TutorialService.setCompleted(true);
+                      _loadTutorialState();
+                    }
+                  : null,
+              showControls: _tutorialStep == 5,
+              progress: _tutorialStep == 5 ? 5 / TutorialService.totalSteps : 0.0,
+              child: FloatingActionButton.extended(
+                key: _floatingActionButtonKey,
+                onPressed: () {
+                  _showOutfitSummaryModal(context);
+                  // Si on est à l'étape 5 du tutoriel, passer à l'étape suivante après avoir cliqué
+                  if (_tutorialStep == 5) {
+                    Future.delayed(const Duration(milliseconds: 500), () {
+                      TutorialService.nextStep();
+                      _loadTutorialState();
+                    });
+                  }
+                },
+                backgroundColor: const Color(0xFF6C63FF),
+                icon: const Icon(Icons.checkroom, color: Colors.white),
+                label: Text(
+                  'Ma Tenue',
+                  style: GoogleFonts.poppins(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 16,
+                  ),
                 ),
               ),
             )
@@ -809,13 +924,49 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final bottomOffset = kBottomNavigationBarHeight + 24 + mediaQuery.padding.bottom;
     final size = mediaQuery.size;
     final scaleFactor = 1.0; // Ajuste globalement l'échelle si besoin
-    final hat = _getSelectedItem(hatItems, selectedHatIndex);
-    final top = _getSelectedItem(topItems, selectedTopIndex);
-    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex);
-    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex);
+    
+    // Logique pour forcer l'affichage si un seul habit existe
+    // Si un seul habit dans une catégorie, forcer son affichage (index 1)
+    if (topItems.length == 1 && selectedTopIndex == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {
+            selectedTopIndex = 1;
+          });
+          _topPageController.jumpToPage(1);
+        }
+      });
+    }
+    if (bottomItems.length == 1 && selectedBottomIndex == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {
+            selectedBottomIndex = 1;
+          });
+          _bottomPageController.jumpToPage(1);
+        }
+      });
+    }
+    if (shoeItems.length == 1 && selectedShoeIndex == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() {
+            selectedShoeIndex = 1;
+          });
+          _shoePageController.jumpToPage(1);
+        }
+      });
+    }
+    
+    final hat = _getSelectedItem(hatItems, selectedHatIndex, category: 'hat');
+    final top = _getSelectedItem(topItems, selectedTopIndex, category: 'top');
+    final bottom = _getSelectedItem(bottomItems, selectedBottomIndex, category: 'bottom');
+    final shoe = _getSelectedItem(shoeItems, selectedShoeIndex, category: 'shoe');
 
     return Stack(
       children: [
+        // Widget météo au-dessus du mannequin
+        _buildWeatherWidget(),
         // Désactiver le scroll vertical pendant l'étape 4 du tutoriel
         if (_tutorialStep == 4 && !_hasSwipedInTutorialStep4)
           Positioned.fill(
@@ -831,13 +982,17 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                   _isMale! ? 'assets/images/mannequin homme.png' : 'assets/images/mannequin femme.png',
                   fit: BoxFit.contain,
                   alignment: Alignment.bottomCenter,
-                  errorBuilder: (c, o, s) => Center(
-                    child: Icon(
-                      Icons.broken_image,
-                      size: 50,
-                      color: Colors.red,
-                    ),
-                  ),
+                  errorBuilder: (context, error, stackTrace) {
+                    debugPrint('❌ ERREUR MANNEQUIN: Impossible de charger l\'image du mannequin');
+                    debugPrint('   Erreur: $error');
+                    return Center(
+                      child: Icon(
+                        Icons.checkroom,
+                        color: Colors.grey.withValues(alpha: 0.5),
+                        size: 50,
+                      ),
+                    );
+                  },
                 ),
         ),
         // Message de succès après le premier swipe
@@ -877,8 +1032,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
         if (hat != null)
           Positioned(
-            top: size.height * 0.07,
-            left: size.width * 0.5 - (70 * scaleFactor),
+            top: size.height * LayoutConfig.hatTopPadding,
+            left: size.width * 0.5 - (LayoutConfig.hatLeftOffset * scaleFactor),
             child: GestureDetector(
               onLongPress: () => _showClothingEditor(context, hat),
               child: _overlayImage(hat, width: 140 * scaleFactor, height: 110 * scaleFactor),
@@ -886,10 +1041,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
         if (top != null)
           Positioned(
-            top: size.height * 0.18,
-            left: size.width * 0.5 - (0.30 * size.width * scaleFactor),
-            width: size.width * 0.60 * scaleFactor,
-            height: size.height * 0.30 * scaleFactor,
+            top: size.height * LayoutConfig.torsoTopPadding,
+            left: size.width * 0.5 - (LayoutConfig.torsoLeftOffset * size.width * scaleFactor),
+            width: size.width * LayoutConfig.torsoWidthFactor * scaleFactor,
+            height: size.height * LayoutConfig.torsoHeightFactor * scaleFactor,
             child: Align(
               alignment: Alignment.center,
               child: GestureDetector(
@@ -908,8 +1063,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                   },
                   child: _overlayImage(
                     top,
-                    width: size.width * 0.60 * scaleFactor,
-                    height: size.height * 0.30 * scaleFactor,
+                    width: size.width * LayoutConfig.torsoWidthFactor * scaleFactor,
+                    height: size.height * LayoutConfig.torsoHeightFactor * scaleFactor,
                     fit: BoxFit.fill,
                   ),
                 ),
@@ -918,18 +1073,18 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
         if (bottom != null)
           Positioned(
-            top: size.height * 0.48,
-            left: size.width * 0.5 - (0.225 * size.width * scaleFactor),
-            width: size.width * 0.45 * scaleFactor,
-            height: size.height * 0.42 * scaleFactor,
+            top: size.height * LayoutConfig.legsTopPadding,
+            left: size.width * 0.5 - (LayoutConfig.legsLeftOffset * size.width * scaleFactor),
+            width: size.width * LayoutConfig.legsWidthFactor * scaleFactor,
+            height: size.height * LayoutConfig.legsHeightFactor * scaleFactor,
             child: Align(
               alignment: Alignment.center,
               child: GestureDetector(
                 onLongPress: () => _showClothingEditor(context, bottom),
                 child: _overlayImage(
                   bottom,
-                  width: size.width * 0.45 * scaleFactor,
-                  height: size.height * 0.42 * scaleFactor,
+                  width: size.width * LayoutConfig.legsWidthFactor * scaleFactor,
+                  height: size.height * LayoutConfig.legsHeightFactor * scaleFactor,
                   fit: BoxFit.fitWidth,
                 ),
               ),
@@ -937,18 +1092,18 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
           ),
         if (shoe != null)
           Positioned(
-            bottom: bottomOffset + size.height * 0.02,
-            left: size.width * 0.5 - (0.20 * size.width * scaleFactor),
-            width: size.width * 0.40 * scaleFactor,
-            height: size.height * 0.10 * scaleFactor,
+            bottom: bottomOffset + size.height * LayoutConfig.shoesBottomPadding,
+            left: size.width * 0.5 - (LayoutConfig.shoesLeftOffset * size.width * scaleFactor),
+            width: size.width * LayoutConfig.shoesWidthFactor * scaleFactor,
+            height: size.height * LayoutConfig.shoesHeightFactor * scaleFactor,
             child: Align(
               alignment: Alignment.center,
               child: GestureDetector(
                 onLongPress: () => _showClothingEditor(context, shoe),
                 child: _overlayImage(
                   shoe,
-                  width: size.width * 0.40 * scaleFactor,
-                  height: size.height * 0.10 * scaleFactor,
+                  width: size.width * LayoutConfig.shoesWidthFactor * scaleFactor,
+                  height: size.height * LayoutConfig.shoesHeightFactor * scaleFactor,
                   fit: BoxFit.contain,
                 ),
               ),
@@ -1065,10 +1220,132 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     });
   }
 
-  ClothingItem? _getSelectedItem(List<ClothingItem> items, int index) {
-    if (items.isEmpty || index == 0) return null; // index 0 = vide
+  ClothingItem? _getSelectedItem(List<ClothingItem> items, int index, {String? category}) {
+    if (items.isEmpty) {
+      // Si la liste est vide et que c'est pour les hauts, retourner le t-shirt par défaut
+      if (category == 'Haut' || category == 'top') {
+        return WardrobeService.defaultTshirt;
+      }
+      return null; // Pour les autres catégories, retourner null si vide
+    }
+    
+    if (index == 0) return null; // index 0 = vide
+    
     final safeIndex = (index - 1) % items.length; // Décale de 1 car index 0 est vide
     return items[safeIndex];
+  }
+
+  /// Magic Dress : Sélectionne aléatoirement des vêtements pour créer une tenue
+  Future<void> _magicDress() async {
+    // Démarrer l'animation
+    _magicDressController.forward(from: 0.0);
+
+    // Sélectionner aléatoirement un vêtement dans chaque catégorie
+    // (index 0 = vide, donc on ajoute 1 pour avoir l'index dans le PageView)
+    final random = DateTime.now().millisecondsSinceEpoch;
+
+    // Chapeau (optionnel - 50% de chance)
+    if (hatItems.isNotEmpty && (random % 2 == 0)) {
+      final hatIndex = (random % hatItems.length) + 1; // +1 car index 0 = vide
+      _hatPageController.animateToPage(
+        hatIndex,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedHatIndex = hatIndex;
+      });
+    } else {
+      _hatPageController.animateToPage(
+        0,
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedHatIndex = 0;
+      });
+    }
+
+    // Haut : Privilégier les habits de l'utilisateur, utiliser defaultTshirt si nécessaire
+    if (topItems.isNotEmpty) {
+      // Utiliser les vêtements de l'utilisateur
+      final topIndex = ((random * 3) % topItems.length) + 1;
+      _topPageController.animateToPage(
+        topIndex,
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedTopIndex = topIndex;
+      });
+    } else {
+      // Aucun vêtement utilisateur, utiliser le t-shirt par défaut (index 0 = affichage du default)
+      _topPageController.animateToPage(
+        0,
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedTopIndex = 0; // _getSelectedItem retournera defaultTshirt si topItems est vide
+      });
+    }
+
+    // Bas (obligatoire si disponible)
+    if (bottomItems.isNotEmpty) {
+      final bottomIndex = ((random * 5) % bottomItems.length) + 1;
+      _bottomPageController.animateToPage(
+        bottomIndex,
+        duration: const Duration(milliseconds: 600),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedBottomIndex = bottomIndex;
+      });
+    }
+
+    // Chaussures (obligatoire si disponible)
+    if (shoeItems.isNotEmpty) {
+      final shoeIndex = ((random * 7) % shoeItems.length) + 1;
+      _shoePageController.animateToPage(
+        shoeIndex,
+        duration: const Duration(milliseconds: 700),
+        curve: Curves.easeInOut,
+      );
+      setState(() {
+        selectedShoeIndex = shoeIndex;
+      });
+    }
+
+    // Attendre la fin de l'animation
+    await Future.delayed(const Duration(milliseconds: 800));
+    _magicDressController.reverse();
+
+    // Afficher le message de confirmation
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.auto_awesome, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'IA Magic Dress : Votre nouvelle tenue est prête !',
+                style: GoogleFonts.poppins(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFF6C63FF),
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    }
   }
 
   Widget _buildSwipeableCarousel({
@@ -1186,25 +1463,45 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
 
   Widget _buildClothingItemImage(ClothingItem item) {
     final isAsset = item.imagePath.startsWith('assets/');
+    final placeholder = _placeholderThumb(size: 40);
     
     Widget imageWidget;
     if (isAsset) {
       imageWidget = Image.asset(
         item.imagePath,
         fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+        errorBuilder: (context, error, stackTrace) {
+          debugPrint('❌ ERREUR IMAGE: Impossible de charger ${item.imagePath}');
+          debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+          debugPrint('   Erreur: $error');
+          return placeholder;
+        },
       );
     } else if (kIsWeb) {
       imageWidget = Image.network(
         item.imagePath,
         fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+        loadingBuilder: (context, child, loadingProgress) {
+          if (loadingProgress == null) return child;
+          return placeholder;
+        },
+        errorBuilder: (context, error, stackTrace) {
+          debugPrint('❌ ERREUR IMAGE NETWORK: Impossible de charger ${item.imagePath}');
+          debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+          debugPrint('   Erreur: $error');
+          return placeholder;
+        },
       );
     } else {
       imageWidget = Image.file(
         File(item.imagePath),
         fit: BoxFit.contain,
-        errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
+        errorBuilder: (context, error, stackTrace) {
+          debugPrint('❌ ERREUR IMAGE FILE: Impossible de charger ${item.imagePath}');
+          debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+          debugPrint('   Erreur: $error');
+          return placeholder;
+        },
       );
     }
 
@@ -1230,6 +1527,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     final cacheWidth = (width * 2).round();
     final cacheHeight = (height * 2).round();
     
+    final placeholder = _placeholderThumb(size: width);
+    
     final imageWidget = isAsset
         ? Image.asset(
             item.imagePath,
@@ -1238,7 +1537,26 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             fit: fit,
             cacheWidth: cacheWidth,
             cacheHeight: cacheHeight,
-            errorBuilder: (context, error, stackTrace) => _placeholderThumb(size: width),
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) {
+                // Image chargée avec succès
+                if (item.id == 'default_tshirt') {
+                  debugPrint('✅ IMAGE CHARGÉE: ${item.imagePath} (defaultTshirt)');
+                }
+                return child;
+              }
+              return placeholder;
+            },
+            errorBuilder: (context, error, stackTrace) {
+              // Message de débogage dans la console
+              debugPrint('❌ ERREUR IMAGE: Impossible de charger ${item.imagePath}');
+              debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+              debugPrint('   Erreur: $error');
+              debugPrint('   StackTrace: $stackTrace');
+              debugPrint('   Vérifiez que le fichier existe dans assets/images/');
+              debugPrint('   Vérifiez que pubspec.yaml contient: assets: - assets/images/');
+              return placeholder;
+            },
           )
         : kIsWeb
             ? Image.network(
@@ -1248,7 +1566,16 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 fit: fit,
                 cacheWidth: cacheWidth,
                 cacheHeight: cacheHeight,
-                errorBuilder: (context, error, stackTrace) => _placeholderThumb(size: width),
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return placeholder;
+                },
+                errorBuilder: (context, error, stackTrace) {
+                  debugPrint('❌ ERREUR IMAGE NETWORK: Impossible de charger ${item.imagePath}');
+                  debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+                  debugPrint('   Erreur: $error');
+                  return placeholder;
+                },
               )
             : Image.file(
                 File(item.imagePath),
@@ -1257,8 +1584,34 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                 fit: fit,
                 cacheWidth: cacheWidth,
                 cacheHeight: cacheHeight,
-                errorBuilder: (context, error, stackTrace) => _placeholderThumb(size: width),
+                errorBuilder: (context, error, stackTrace) {
+                  debugPrint('❌ ERREUR IMAGE FILE: Impossible de charger ${item.imagePath}');
+                  debugPrint('   Item ID: ${item.id}, Nom: ${item.name}');
+                  debugPrint('   Erreur: $error');
+                  return placeholder;
+                },
               );
+    
+    // Appliquer le filtre grayscale si le vêtement est sale et non disponible
+    final shouldApplyGrayscale = item.isDirty && !item.isAvailable;
+    
+    Widget finalImage = imageWidget;
+    if (shouldApplyGrayscale) {
+      // Matrice de filtre grayscale
+      final grayscaleFilter = ColorFilter.matrix([
+        0.2126, 0.7152, 0.0722, 0, 0, // Rouge
+        0.2126, 0.7152, 0.0722, 0, 0, // Vert
+        0.2126, 0.7152, 0.0722, 0, 0, // Bleu
+        0, 0, 0, 1, 0, // Alpha
+      ]);
+      finalImage = ColorFiltered(
+        colorFilter: grayscaleFilter,
+        child: Opacity(
+          opacity: 0.6, // Réduire l'opacité pour indiquer l'indisponibilité
+          child: imageWidget,
+        ),
+      );
+    }
     
     // Appliquer les transformations avec Transform
     return Transform(
@@ -1269,10 +1622,144 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         ..rotateZ(item.rotation) // Rotation plan 2D
         ..scaleByDouble(item.scale, item.scale, item.scale, 1.0), // Zoom uniforme (x, y, z, w)
       alignment: Alignment.center, // Pivot central indispensable
-      child: imageWidget,
+      child: finalImage,
     );
   }
 
+
+  Widget _buildWeatherWidget() {
+    return FutureBuilder<WeatherData>(
+      future: WeatherService.getCurrentWeather(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const SizedBox.shrink();
+        }
+        
+        final weather = snapshot.data!;
+        return Positioned(
+          top: MediaQuery.of(context).padding.top + 16,
+          left: 16,
+          right: 16,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.1),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Text(
+              weather.displayText,
+              style: GoogleFonts.poppins(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF1F2937),
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showFashionCritic(BuildContext context) {
+    bool isNice = true;
+    
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final critique = FashionCriticService.critiqueOutfit(isNice: isNice);
+          
+          return AlertDialog(
+            title: Text(
+              'Critique de Mode IA',
+              style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Score
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6C63FF).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Score',
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${critique.score}/100',
+                        style: GoogleFonts.poppins(
+                          fontSize: 36,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF6C63FF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                // Feedback
+                Text(
+                  critique.feedback,
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontStyle: FontStyle.italic,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                // Toggle Nice/Sarcastic
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      'Gentil',
+                      style: GoogleFonts.poppins(fontSize: 14),
+                    ),
+                    Switch(
+                      value: isNice,
+                      onChanged: (value) {
+                        setDialogState(() {
+                          isNice = value;
+                        });
+                      },
+                      activeColor: const Color(0xFF6C63FF),
+                    ),
+                    Text(
+                      'Sarcastique',
+                      style: GoogleFonts.poppins(fontSize: 14),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text('Fermer', style: GoogleFonts.poppins()),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   void _showAddItemDialog(BuildContext context) {
     final formKey = GlobalKey<FormState>();
@@ -1333,11 +1820,24 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                           // Zone image
                           GestureDetector(
                             onTap: () async {
-                              final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
-                              if (picked != null) {
-                                setModalState(() {
-                                  selectedImage = picked;
-                                });
+                              try {
+                                final XFile? picked = await _picker.pickImage(source: ImageSource.gallery);
+                                if (picked != null) {
+                                  setModalState(() {
+                                    selectedImage = picked;
+                                  });
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Erreur lors de la sélection de l\'image: ${e.toString()}'),
+                                      backgroundColor: Colors.red,
+                                      duration: const Duration(seconds: 4),
+                                    ),
+                                  );
+                                }
+                                debugPrint('❌ ERREUR ImagePicker: $e');
                               }
                             },
                             child: Container(

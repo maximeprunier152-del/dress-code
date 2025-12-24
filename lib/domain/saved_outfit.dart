@@ -7,6 +7,7 @@ class SavedOutfit {
     required this.imagePath,
     required this.clothingIds,
     required this.date,
+    this.notes,
   });
 
   final String id;
@@ -15,6 +16,7 @@ class SavedOutfit {
   final String imagePath; // Chemin de l'image de la tenue
   final List<String> clothingIds; // IDs des vêtements utilisés
   final DateTime date;
+  final String? notes; // Notes optionnelles (ex: "Bon pour les soirées d'été")
 
   /// Convertit la tenue en JSON
   Map<String, dynamic> toJson() {
@@ -25,6 +27,7 @@ class SavedOutfit {
       'imagePath': imagePath,
       'clothingIds': clothingIds,
       'date': date.toIso8601String(),
+      'notes': notes,
     };
   }
 
@@ -37,6 +40,7 @@ class SavedOutfit {
       imagePath: json['imagePath'] as String,
       clothingIds: (json['clothingIds'] as List).map((e) => e as String).toList(),
       date: DateTime.parse(json['date'] as String),
+      notes: json['notes'] as String?,
     );
   }
 
@@ -48,6 +52,7 @@ class SavedOutfit {
     String? imagePath,
     List<String>? clothingIds,
     DateTime? date,
+    String? notes,
   }) {
     return SavedOutfit(
       id: id ?? this.id,
@@ -56,6 +61,7 @@ class SavedOutfit {
       imagePath: imagePath ?? this.imagePath,
       clothingIds: clothingIds ?? this.clothingIds,
       date: date ?? this.date,
+      notes: notes ?? this.notes,
     );
   }
 }

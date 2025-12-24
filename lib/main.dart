@@ -1,7 +1,9 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode, debugPrint;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_fonts/google_fonts.dart';
 import 'services/user_preferences.dart';
 import 'services/user_service.dart';
@@ -12,23 +14,53 @@ import 'presentation/pages/home_page.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Configuration pour le WEB (Chrome)
-  // Basée sur le code que tu viens de m'envoyer
-  if (kIsWeb) {
-    await Firebase.initializeApp(
-      options: const FirebaseOptions(
-        apiKey: "AIzaSyCN0z3qX2uACBCjmASkEsSJW43aSelSl3I",
-        authDomain: "dress-code-53ecc.firebaseapp.com",
-        projectId: "dress-code-53ecc",
-        storageBucket: "dress-code-53ecc.firebasestorage.app",
-        messagingSenderId: "290789060104",
-        appId: "1:290789060104:web:6906c440fa80ba4503abbd",
-        measurementId: "G-ZCETSTN677",
-      ),
+  // Debug: Lister tous les assets détectés par Flutter
+  if (kDebugMode) {
+    try {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      final assets = manifest.listAssets();
+      debugPrint('📦 ASSETS DÉTECTÉS (${assets.length} fichiers):');
+      for (final asset in assets) {
+        debugPrint('   - $asset');
+      }
+      // Vérifier spécifiquement le defaultTshirt
+      if (assets.contains('assets/images/tshirt_base.png')) {
+        debugPrint('✅ defaultTshirt trouvé: assets/images/tshirt_base.png');
+      } else {
+        debugPrint('❌ defaultTshirt NON TROUVÉ: assets/images/tshirt_base.png');
+      }
+    } catch (e) {
+      debugPrint('⚠️ Erreur lors du chargement du manifest: $e');
+    }
+  }
+
+  // Initialisation Firebase avec timeout pour éviter les blocages
+  try {
+    await Future.wait([
+      if (kIsWeb)
+        Firebase.initializeApp(
+          options: const FirebaseOptions(
+            apiKey: "AIzaSyCN0z3qX2uACBCjmASkEsSJW43aSelSl3I",
+            authDomain: "dress-code-53ecc.firebaseapp.com",
+            projectId: "dress-code-53ecc",
+            storageBucket: "dress-code-53ecc.firebasestorage.app",
+            messagingSenderId: "290789060104",
+            appId: "1:290789060104:web:6906c440fa80ba4503abbd",
+            measurementId: "G-ZCETSTN677",
+          ),
+        )
+      else
+        Firebase.initializeApp(),
+    ]).timeout(
+      const Duration(seconds: 10),
+      onTimeout: () {
+        // Si Firebase prend trop de temps, continuer quand même
+        throw TimeoutException('Firebase initialization timeout');
+      },
     );
-  } else {
-    // Configuration pour ANDROID (automatique via google-services.json)
-    await Firebase.initializeApp();
+  } catch (e) {
+    // En cas d'erreur, continuer quand même pour ne pas bloquer l'app
+    debugPrint('Firebase initialization error: $e');
   }
 
   runApp(const DressCodeApp());

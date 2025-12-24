@@ -355,6 +355,44 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _buildWardrobeItem(ClothingItem item) {
+    final isDirty = item.isDirty && !item.isAvailable;
+    
+    Widget imageWidget = item.imagePath.startsWith('assets/')
+        ? Image.asset(
+            item.imagePath,
+            fit: BoxFit.cover,
+            cacheWidth: 150,
+            cacheHeight: 150,
+            errorBuilder: (context, error, stackTrace) => Container(
+              color: Colors.grey[200],
+              child: const Icon(Icons.image_not_supported, size: 24),
+            ),
+          )
+        : Image.file(
+            File(item.imagePath),
+            fit: BoxFit.cover,
+            cacheWidth: 150,
+            cacheHeight: 150,
+            errorBuilder: (context, error, stackTrace) => Container(
+              color: Colors.grey[200],
+              child: const Icon(Icons.image_not_supported, size: 24),
+            ),
+          );
+    
+    // Appliquer filtre grayscale si sale
+    if (isDirty) {
+      final grayscaleFilter = ColorFilter.matrix([
+        0.2126, 0.7152, 0.0722, 0, 0,
+        0.2126, 0.7152, 0.0722, 0, 0,
+        0.2126, 0.7152, 0.0722, 0, 0,
+        0, 0, 0, 1, 0,
+      ]);
+      imageWidget = ColorFiltered(
+        colorFilter: grayscaleFilter,
+        child: Opacity(opacity: 0.6, child: imageWidget),
+      );
+    }
+    
     return Container(
       decoration: BoxDecoration(
         color: Colors.grey[200],
@@ -365,28 +403,7 @@ class _ProfilePageState extends State<ProfilePage> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Image du vêtement avec cache et taille réduite pour performance
-            item.imagePath.startsWith('assets/')
-                ? Image.asset(
-                    item.imagePath,
-                    fit: BoxFit.cover,
-                    cacheWidth: 150, // Limiter la résolution pour la grille
-                    cacheHeight: 150,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      color: Colors.grey[200],
-                      child: const Icon(Icons.image_not_supported, size: 24),
-                    ),
-                  )
-                : Image.file(
-                    File(item.imagePath),
-                    fit: BoxFit.cover,
-                    cacheWidth: 150, // Limiter la résolution pour la grille
-                    cacheHeight: 150,
-                    errorBuilder: (context, error, stackTrace) => Container(
-                      color: Colors.grey[200],
-                      child: const Icon(Icons.image_not_supported, size: 24),
-                    ),
-                  ),
+            imageWidget,
             // Nom ou icône de catégorie en bas
             Positioned(
               bottom: 0,

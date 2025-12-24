@@ -10,6 +10,8 @@ class ClothingItem {
     this.dx = 0.0,
     this.dy = 0.0,
     this.tiltX = 0.0,
+    this.isDirty = false,
+    this.availableAt,
   });
 
   final String id;
@@ -24,6 +26,10 @@ class ClothingItem {
   final double dx; // Décalage horizontal (défaut: 0.0)
   final double dy; // Décalage vertical (défaut: 0.0)
   final double tiltX; // Inclinaison 3D - Perspective verticale (défaut: 0.0)
+  
+  // Propriétés de cycle de vie (Laundry Mode)
+  final bool isDirty; // Indique si le vêtement est en lavage
+  final DateTime? availableAt; // Date/heure à laquelle le vêtement sera disponible (null si pas en lavage)
 
   ClothingItem copyWith({
     String? id,
@@ -36,6 +42,8 @@ class ClothingItem {
     double? dx,
     double? dy,
     double? tiltX,
+    bool? isDirty,
+    DateTime? availableAt,
   }) {
     return ClothingItem(
       id: id ?? this.id,
@@ -48,6 +56,8 @@ class ClothingItem {
       dx: dx ?? this.dx,
       dy: dy ?? this.dy,
       tiltX: tiltX ?? this.tiltX,
+      isDirty: isDirty ?? this.isDirty,
+      availableAt: availableAt ?? this.availableAt,
     );
   }
 
@@ -63,6 +73,8 @@ class ClothingItem {
       'dx': dx,
       'dy': dy,
       'tiltX': tiltX,
+      'isDirty': isDirty,
+      'availableAt': availableAt?.toIso8601String(),
     };
   }
 
@@ -78,7 +90,18 @@ class ClothingItem {
       dx: (json['dx'] as num?)?.toDouble() ?? 0.0,
       dy: (json['dy'] as num?)?.toDouble() ?? 0.0,
       tiltX: (json['tiltX'] as num?)?.toDouble() ?? 0.0,
+      isDirty: json['isDirty'] as bool? ?? false,
+      availableAt: json['availableAt'] != null 
+          ? DateTime.parse(json['availableAt'] as String)
+          : null,
     );
+  }
+  
+  /// Vérifie si le vêtement est disponible (pas sale ou lavage terminé)
+  bool get isAvailable {
+    if (!isDirty) return true;
+    if (availableAt == null) return true;
+    return DateTime.now().isAfter(availableAt!);
   }
 }
 

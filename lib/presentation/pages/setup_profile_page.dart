@@ -17,9 +17,13 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
   final _formKey = GlobalKey<FormState>();
   final _pseudoController = TextEditingController();
   
-  // Valeurs sélectionnées (initialisées avec des valeurs par défaut)
-  double _selectedHeight = 175.0; // Valeur par défaut : 175 cm
-  double _selectedWeight = 70.0; // Valeur par défaut : 70 kg
+  // Valeurs sélectionnées avec ValueNotifier pour éviter les rebuilds complets
+  final ValueNotifier<double> _heightNotifier = ValueNotifier<double>(175.0);
+  final ValueNotifier<double> _weightNotifier = ValueNotifier<double>(70.0);
+  
+  // Getters pour accéder aux valeurs
+  double get _selectedHeight => _heightNotifier.value;
+  double get _selectedWeight => _weightNotifier.value;
   
   // Plages de valeurs
   static const double _minHeight = 100.0;
@@ -35,6 +39,8 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
   @override
   void dispose() {
     _pseudoController.dispose();
+    _heightNotifier.dispose();
+    _weightNotifier.dispose();
     super.dispose();
   }
 
@@ -78,33 +84,43 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
       final height = _selectedHeight;
       final weight = _selectedWeight;
 
-      // Vérifier une dernière fois que le pseudo est disponible
-      final isAvailable = await UserService.isPseudoAvailable(pseudo);
-      if (!isAvailable) {
-        setState(() {
-          _pseudoError = 'Ce pseudo est déjà utilisé';
-          _isLoading = false;
-        });
-        return;
+      // Vérifier le pseudo seulement si pas déjà vérifié (éviter double vérification)
+      if (_pseudoError == null) {
+        final isAvailable = await UserService.isPseudoAvailable(pseudo);
+        if (!isAvailable) {
+          setState(() {
+            _pseudoError = 'Ce pseudo est déjà utilisé';
+            _isLoading = false;
+          });
+          return;
+        }
       }
 
-      // Sauvegarder dans Firestore
-      await UserService.saveUserProfile(
-        userId: user.uid,
-        pseudo: pseudo,
-        isMale: _isMale,
-        height: height,
-        weight: weight,
-      );
-
-      // Sauvegarder aussi dans SharedPreferences pour compatibilité
-      await UserPreferences.setPseudo(pseudo);
-      await UserPreferences.setHeight(height);
-      await UserPreferences.setWeight(weight);
-      await UserPreferences.setGender(_isMale);
-      await UserPreferences.setRegistered(true);
+      // Paralléliser les sauvegardes Firestore et SharedPreferences pour gagner du temps
+      await Future.wait([
+        // Sauvegarder dans Firestore (avec gestion d'erreur silencieuse si timeout)
+        UserService.saveUserProfile(
+          userId: user.uid,
+          pseudo: pseudo,
+          isMale: _isMale,
+          height: height,
+          weight: weight,
+        ).catchError((e) {
+          // Si Firestore échoue, on continue quand même avec SharedPreferences
+          // Le profil sera synchronisé plus tard
+        }),
+        // Sauvegarder dans SharedPreferences (toujours en parallèle)
+        UserPreferences.saveAllPreferences(
+          pseudo: pseudo,
+          height: height,
+          weight: weight,
+          isMale: _isMale,
+          registered: true,
+        ),
+      ]);
 
       if (mounted) {
+        // Navigation immédiate sans attendre le chargement complet de HomePage
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(
             builder: (context) => HomePage(
@@ -117,15 +133,41 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
         );
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur: ${e.toString()}'),
-            backgroundColor: Colors.red,
-          ),
+      // Même en cas d'erreur, sauvegarder localement pour ne pas perdre les données
+      try {
+        final pseudo = _pseudoController.text.trim();
+        await UserPreferences.saveAllPreferences(
+          pseudo: pseudo,
+          height: _selectedHeight,
+          weight: _selectedWeight,
+          isMale: _isMale,
+          registered: true,
         );
+        
+        if (mounted) {
+          // Navigation même en cas d'erreur Firestore
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (context) => HomePage(
+                pseudo: pseudo,
+                height: _selectedHeight,
+                weight: _selectedWeight,
+              ),
+            ),
+            (route) => false,
+          );
+        }
+      } catch (localError) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Erreur: ${e.toString()}'),
+              backgroundColor: Colors.red,
+            ),
+          );
+          setState(() => _isLoading = false);
+        }
       }
-      setState(() => _isLoading = false);
     }
   }
 
@@ -252,19 +294,22 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _buildModernSlider(
-                  label: 'Taille',
-                  unit: 'cm',
-                  minValue: _minHeight,
-                  maxValue: _maxHeight,
-                  value: _selectedHeight,
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedHeight = value;
-                    });
-                    HapticFeedback.selectionClick();
+                ValueListenableBuilder<double>(
+                  valueListenable: _heightNotifier,
+                  builder: (context, heightValue, _) {
+                    return _buildModernSlider(
+                      label: 'Taille',
+                      unit: 'cm',
+                      minValue: _minHeight,
+                      maxValue: _maxHeight,
+                      value: heightValue,
+                      onChanged: (value) {
+                        _heightNotifier.value = value;
+                        HapticFeedback.selectionClick();
+                      },
+                      icon: Icons.height,
+                    );
                   },
-                  icon: Icons.height,
                 ),
                 const SizedBox(height: 24),
                 // Poids - Slider moderne
@@ -277,19 +322,22 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _buildModernSlider(
-                  label: 'Poids',
-                  unit: 'kg',
-                  minValue: _minWeight,
-                  maxValue: _maxWeight,
-                  value: _selectedWeight,
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedWeight = value;
-                    });
-                    HapticFeedback.selectionClick();
+                ValueListenableBuilder<double>(
+                  valueListenable: _weightNotifier,
+                  builder: (context, weightValue, _) {
+                    return _buildModernSlider(
+                      label: 'Poids',
+                      unit: 'kg',
+                      minValue: _minWeight,
+                      maxValue: _maxWeight,
+                      value: weightValue,
+                      onChanged: (value) {
+                        _weightNotifier.value = value;
+                        HapticFeedback.selectionClick();
+                      },
+                      icon: Icons.monitor_weight,
+                    );
                   },
-                  icon: Icons.monitor_weight,
                 ),
                 const SizedBox(height: 40),
                 // Bouton de validation
@@ -389,19 +437,19 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
     final fillPercentage = (value - minValue) / (maxValue - minValue);
     
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 20),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: const Color(0xFF6C63FF).withValues(alpha: 0.2),
-          width: 1.5,
+          color: const Color(0xFF6C63FF).withValues(alpha: 0.15),
+          width: 1,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
           ),
         ],
       ),
@@ -409,126 +457,206 @@ class _SetupProfilePageState extends State<SetupProfilePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Icône et label
-          Row(
-            children: [
-              Icon(
-                icon,
-                color: const Color(0xFF6C63FF).withValues(alpha: 0.7),
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: GoogleFonts.poppins(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: const Color(0xFF1F2937),
+          Padding(
+            padding: const EdgeInsets.only(left: 16, bottom: 16),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  color: const Color(0xFF6C63FF).withValues(alpha: 0.7),
+                  size: 20,
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: const Color(0xFF1F2937),
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 20),
-          // Slider avec remplissage et bulle qui suit le curseur
+          // Slider segmenté avec curseur intégré
           LayoutBuilder(
             builder: (context, constraints) {
-              final sliderWidth = constraints.maxWidth;
-              // Position de la bulle : centrée sur le curseur
-              final thumbPosition = fillPercentage * sliderWidth;
-              final bubbleOffset = thumbPosition - 40; // 40 = largeur approximative de la bulle / 2
+              final trackWidth = constraints.maxWidth - 32; // Padding latéral
+              final trackHeight = 56.0; // Hauteur de la barre
+              final thumbWidth = 80.0; // Largeur du curseur
+              final thumbHeight = 48.0; // Hauteur du curseur
               
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  // Fond gris clair
-                  Container(
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: Colors.grey[200],
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  // Remplissage violet
-                  FractionallySizedBox(
-                    widthFactor: fillPercentage,
-                    child: Container(
-                      height: 8,
+              // Position du curseur (centré sur la valeur)
+              final thumbPosition = fillPercentage * trackWidth;
+              final thumbLeft = (thumbPosition - thumbWidth / 2).clamp(0.0, trackWidth - thumbWidth);
+              
+              // Taille de l'icône à droite (s'agrandit avec la valeur)
+              final iconSize = 20.0 + (fillPercentage * 12.0); // De 20 à 32
+              
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Barre de fond (violet très clair)
+                    Container(
+                      width: trackWidth,
+                      height: trackHeight,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF6C63FF),
-                        borderRadius: BorderRadius.circular(4),
+                        color: const Color(0xFF6C63FF).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(30),
                       ),
                     ),
-                  ),
-                  // Bulle avec valeur au-dessus du curseur
-                  Positioned(
-                    left: bubbleOffset.clamp(0.0, sliderWidth - 80),
-                    top: -50,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF6C63FF),
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF6C63FF).withValues(alpha: 0.3),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            value.round().toString(),
-                            style: GoogleFonts.poppins(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              height: 1.0,
+                    // Remplissage violet foncé jusqu'au centre du curseur
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(30),
+                        child: Container(
+                          width: thumbLeft + thumbWidth / 2,
+                          height: trackHeight,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF6C63FF),
+                            borderRadius: BorderRadius.only(
+                              topLeft: Radius.circular(30),
+                              bottomLeft: Radius.circular(30),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            unit,
-                            style: GoogleFonts.poppins(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white.withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ),
+                    // Curseur encastré (rectangle arrondi blanc)
+                    Positioned(
+                      left: thumbLeft,
+                      top: (trackHeight - thumbHeight) / 2,
+                      child: Container(
+                        width: thumbWidth,
+                        height: thumbHeight,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.15),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
                             ),
+                          ],
+                        ),
+                        child: Center(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                value.round().toString(),
+                                style: GoogleFonts.poppins(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: const Color(0xFF6C63FF),
+                                  height: 1.0,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                unit,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF6C63FF).withValues(alpha: 0.8),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                  // Slider personnalisé
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 8,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 12,
-                      ),
-                      thumbColor: Colors.white,
-                      activeTrackColor: Colors.transparent,
-                      inactiveTrackColor: Colors.transparent,
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 20,
-                      ),
-                      overlayColor: const Color(0xFF6C63FF).withValues(alpha: 0.1),
+                    // Zone cliquable pour le slider avec GlobalKey pour calculer la position
+                    _SliderInteractiveArea(
+                      trackWidth: trackWidth,
+                      trackHeight: trackHeight,
+                      minValue: minValue,
+                      maxValue: maxValue,
+                      onValueChanged: (newValue) {
+                        onChanged(newValue);
+                        HapticFeedback.selectionClick();
+                      },
                     ),
-                    child: Slider(
-                      value: value,
-                      min: minValue,
-                      max: maxValue,
-                      onChanged: onChanged,
+                    // Icône à droite qui s'agrandit
+                    Positioned(
+                      right: 16,
+                      top: (trackHeight - iconSize) / 2,
+                      child: Icon(
+                        icon,
+                        size: iconSize,
+                        color: const Color(0xFF6C63FF).withValues(alpha: 0.6),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               );
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+// Widget pour gérer l'interaction tactile du slider
+class _SliderInteractiveArea extends StatefulWidget {
+  final double trackWidth;
+  final double trackHeight;
+  final double minValue;
+  final double maxValue;
+  final ValueChanged<double> onValueChanged;
+
+  const _SliderInteractiveArea({
+    required this.trackWidth,
+    required this.trackHeight,
+    required this.minValue,
+    required this.maxValue,
+    required this.onValueChanged,
+  });
+
+  @override
+  State<_SliderInteractiveArea> createState() => _SliderInteractiveAreaState();
+}
+
+class _SliderInteractiveAreaState extends State<_SliderInteractiveArea> {
+  final GlobalKey _key = GlobalKey();
+
+  void _updateValue(Offset localPosition) {
+    final newPosition = localPosition.dx.clamp(0.0, widget.trackWidth);
+    final newPercentage = newPosition / widget.trackWidth;
+    final newValue = widget.minValue + (newPercentage * (widget.maxValue - widget.minValue));
+    widget.onValueChanged(newValue.clamp(widget.minValue, widget.maxValue));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: GestureDetector(
+        key: _key,
+        onHorizontalDragUpdate: (details) {
+          final RenderBox? box = _key.currentContext?.findRenderObject() as RenderBox?;
+          if (box != null) {
+            final localPosition = box.globalToLocal(details.globalPosition);
+            _updateValue(localPosition);
+          }
+        },
+        onTapDown: (details) {
+          final RenderBox? box = _key.currentContext?.findRenderObject() as RenderBox?;
+          if (box != null) {
+            final localPosition = box.globalToLocal(details.globalPosition);
+            _updateValue(localPosition);
+          }
+        },
+        child: Container(
+          color: Colors.transparent,
+        ),
       ),
     );
   }

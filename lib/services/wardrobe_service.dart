@@ -2,6 +2,15 @@ import '../domain/clothing_item.dart';
 
 /// Service centralisé pour gérer toutes les listes de vêtements
 class WardrobeService {
+  // Tenue par défaut (ne doit PAS être dans les collections Firebase)
+  static final ClothingItem defaultTshirt = ClothingItem(
+    id: 'default_tshirt',
+    name: 'T-shirt par défaut',
+    category: 'Haut',
+    subCategory: 'Couche 1',
+    imagePath: 'assets/images/tshirt_base.png',
+  );
+
   // Listes de vêtements par catégorie (mutables pour permettre l'ajout)
   static final List<ClothingItem> hatItems = [
     ClothingItem(
@@ -20,6 +29,8 @@ class WardrobeService {
       subCategory: 'Couche 1',
       imagePath: 'assets/images/tshirt.png',
     ),
+    // Note: Le t-shirt tshirt_base.png est maintenant utilisé comme defaultTshirt
+    // et ne doit pas apparaître dans la liste des vêtements de l'utilisateur
   ];
 
   static final List<ClothingItem> bottomItems = [
