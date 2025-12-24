@@ -1739,7 +1739,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
                           isNice = value;
                         });
                       },
-                      activeColor: const Color(0xFF6C63FF),
+                      activeThumbColor: const Color(0xFF6C63FF),
                     ),
                     Text(
                       'Sarcastique',

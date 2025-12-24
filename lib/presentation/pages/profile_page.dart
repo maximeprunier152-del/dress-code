@@ -6,6 +6,8 @@ import '../../services/outfit_service.dart';
 import '../../services/wardrobe_service.dart';
 import '../../domain/saved_outfit.dart';
 import '../../domain/clothing_item.dart';
+import '../../widgets/clothing_edit_dialog.dart';
+import '../../widgets/outfit_edit_dialog.dart';
 import 'edit_profile_page.dart';
 import 'add_clothing_page.dart';
 
@@ -393,49 +395,83 @@ class _ProfilePageState extends State<ProfilePage> {
       );
     }
     
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey[200],
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(4),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            imageWidget,
-            // Nom ou icône de catégorie en bas
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: 0.6),
-                    ],
+    return GestureDetector(
+      onLongPress: () => _showEditClothingDialog(item),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.grey[200],
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              imageWidget,
+              // Nom ou icône de catégorie en bas
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.6),
+                      ],
+                    ),
                   ),
-                ),
-                child: Text(
-                  item.name,
-                  style: GoogleFonts.poppins(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
+                  child: Text(
+                    item.name,
+                    style: GoogleFonts.poppins(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  void _showEditClothingDialog(ClothingItem item) {
+    showDialog(
+      context: context,
+      builder: (context) => ClothingEditDialog(
+        item: item,
+        onSave: (updatedItem) {
+          setState(() {
+            _cachedWardrobeItems = null; // Invalider le cache
+            _loadUserData(); // Recharger les données
+          });
+        },
+      ),
+    );
+  }
+
+  void _showEditOutfitDialog(SavedOutfit outfit) {
+    showDialog(
+      context: context,
+      builder: (context) => OutfitEditDialog(
+        outfit: outfit,
+        onSave: (updatedOutfit) async {
+          // Mettre à jour la tenue dans le service
+          await OutfitService.updateOutfit(updatedOutfit);
+          setState(() {
+            _loadUserData(); // Recharger les données
+          });
+        },
       ),
     );
   }
@@ -467,6 +503,9 @@ class _ProfilePageState extends State<ProfilePage> {
     return GestureDetector(
       onTap: () {
         _showOutfitDetails(context, outfit);
+      },
+      onLongPress: () {
+        _showEditOutfitDialog(outfit);
       },
       child: Container(
         decoration: BoxDecoration(

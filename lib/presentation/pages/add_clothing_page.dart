@@ -24,6 +24,7 @@ class _AddClothingPageState extends State<AddClothingPage> {
 
   String? _selectedMainCategory;
   String? _selectedSubCategory;
+  final TextEditingController _referenceController = TextEditingController();
 
   // Sous-catégories par catégorie principale
   final Map<String, List<String>> _subCategories = {
@@ -32,6 +33,28 @@ class _AddClothingPageState extends State<AddClothingPage> {
     'Chaussures': ['Baskets', 'Bottes', 'Ville'],
     'Accessoires': ['Casquette', 'Sac', 'Montre'],
   };
+
+  // Références mockées (sera remplacé par une vraie API)
+  final Map<String, Map<String, dynamic>> _referenceDatabase = {
+    'ZARA-123': {
+      'name': 'T-shirt Zara',
+      'category': 'Hauts',
+      'subCategory': 'T-shirt',
+      'imageUrl': null, // Placeholder
+    },
+    'H&M-456': {
+      'name': 'Jean H&M',
+      'category': 'Bas',
+      'subCategory': 'Jean',
+      'imageUrl': null,
+    },
+  };
+
+  @override
+  void dispose() {
+    _referenceController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +78,9 @@ class _AddClothingPageState extends State<AddClothingPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Section Recherche par référence
+            _buildReferenceSearchSection(),
+            const SizedBox(height: 24),
             // Section Image
             _buildImageSection(),
             const SizedBox(height: 24),
@@ -470,6 +496,90 @@ class _AddClothingPageState extends State<AddClothingPage> {
           ),
         );
       }
+    }
+  }
+
+  Widget _buildReferenceSearchSection() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey[300]!),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.search, color: Color(0xFF6C63FF)),
+              const SizedBox(width: 8),
+              Text(
+                'Ajouter par Référence',
+                style: GoogleFonts.poppins(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
+                  color: const Color(0xFF1F2937),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _referenceController,
+            decoration: InputDecoration(
+              hintText: 'Ex: ZARA-123, H&M-456',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              prefixIcon: const Icon(Icons.qr_code_scanner),
+            ),
+            onChanged: (value) {
+              if (value.isNotEmpty) {
+                _searchByReference(value);
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _searchByReference(String reference) {
+    final refData = _referenceDatabase[reference.toUpperCase()];
+    if (refData != null) {
+      setState(() {
+        _selectedMainCategory = refData['category'];
+        _selectedSubCategory = refData['subCategory'];
+      });
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Référence trouvée: ${refData['name']}',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Référence non trouvée: $reference',
+            style: GoogleFonts.poppins(),
+          ),
+          backgroundColor: Colors.orange,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
     }
   }
 }

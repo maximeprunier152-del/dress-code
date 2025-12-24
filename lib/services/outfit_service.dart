@@ -55,5 +55,10 @@ class OutfitService {
     final outfits = await getSavedOutfits();
     return outfits.length;
   }
+
+  /// Met à jour une tenue (alias de saveOutfit qui gère déjà les mises à jour)
+  static Future<void> updateOutfit(SavedOutfit outfit) async {
+    await saveOutfit(outfit);
+  }
 }
 
